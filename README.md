@@ -1,4 +1,5 @@
 # Amail
+![Moonrend/Amail](/docs/header.png "Moonrend/Amail")
 
 自托管邮件代理网关，将 SMTP 协议代理为 API 以在任何网络环境下发送邮件。
 在GFW环境下，直接使用SMTP协议发信经常会遇到连接超时、握手失败等问题。将Amail部署在境外的服务器上，提供HTTP API供应用调用。
