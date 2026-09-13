@@ -1,14 +1,16 @@
 import type { Response, Tag } from '../../interfaces.js';
 
 export interface GetEmailResponseSuccess {
+  object?: 'email';
   id: string;
   from: string;
   to: string[];
   subject: string;
   html: string | null;
   text: string | null;
-  cc: string[] | null;
-  bcc: string[] | null;
+  cc: string[];
+  bcc: string[];
+  reply_to: string[];
   tags: Tag[] | null;
   headers: Record<string, string> | null;
   status: string;

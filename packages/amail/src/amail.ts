@@ -3,7 +3,7 @@ import { Batch } from './batch/batch.js';
 import type { ErrorResponse, Response } from './interfaces.js';
 
 const defaultBaseUrl = 'http://localhost:3000';
-const defaultUserAgent = 'amail/1.0.0';
+const defaultUserAgent = 'amail/1.3.0';
 
 export interface AmailOptions {
   baseUrl?: string;
@@ -49,8 +49,8 @@ export class Amail {
     this.providerId =
       options?.providerId ??
       (typeof process !== 'undefined' && process.env
-        ? process.env.AMAIL_PROVIDER_ID
-        : undefined);
+        ? process.env.AMAIL_PROVIDER_ID || 'auto'
+        : 'auto');
 
     this.headers = new Headers({
       Authorization: `Bearer ${this.key}`,
@@ -175,6 +175,24 @@ export class Amail {
 
     return this.fetchRequest<T>(path, {
       method: 'DELETE',
+      headers,
+    });
+  }
+
+  async patch<T>(
+    path: string,
+    entity?: unknown,
+    options: { headers?: HeadersInit } = {},
+  ) {
+    const headers = new Headers(this.headers);
+    if (options.headers) {
+      for (const [key, value] of new Headers(options.headers).entries()) {
+        headers.set(key, value);
+      }
+    }
+    return this.fetchRequest<T>(path, {
+      method: 'PATCH',
+      body: JSON.stringify(entity),
       headers,
     });
   }

@@ -22,17 +22,12 @@ const sendEmailSchema = z.object({
   scheduled_at: z.string().optional(),
   provider: z.string().min(1).optional(),
   provider_id: z.string().min(1).optional(),
-}).superRefine((value, ctx) => {
-  if (!value.provider && !value.provider_id) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['provider_id'],
-      message: 'provider_id is required',
-    })
-  }
+}).refine((value) => Boolean(value.html || value.text), {
+  message: 'Either html or text is required',
+  path: ['html'],
 }).transform(({ provider_id, ...value }) => ({
   ...value,
-  provider: value.provider ?? provider_id!,
+  provider: value.provider ?? provider_id ?? 'auto',
 }))
 
 export const batchEmailSchema = z.array(sendEmailSchema).max(100)
@@ -45,6 +40,33 @@ export function parseSendEmailBody(body: unknown) {
 
 export function parseBatchEmailBody(body: unknown) {
   return batchEmailSchema.safeParse(body)
+}
+
+export function parseBatchEmailBodyPermissive(body: unknown): {
+  emails: Array<ParsedSendEmailBody | null>
+  errors: Array<{ index: number; message: string }>
+} {
+  if (!Array.isArray(body)) {
+    throw validationError('Batch body must be an array')
+  }
+  if (body.length > 100) {
+    throw validationError('Batch may contain at most 100 emails')
+  }
+  const emails: Array<ParsedSendEmailBody | null> = []
+  const errors: Array<{ index: number; message: string }> = []
+  body.forEach((item, index) => {
+    const parsed = sendEmailSchema.safeParse(item)
+    if (parsed.success) {
+      emails.push(parsed.data)
+    } else {
+      emails.push(null)
+      errors.push({
+        index,
+        message: parsed.error.issues.map((issue) => issue.message).join(', '),
+      })
+    }
+  })
+  return { emails, errors }
 }
 
 export function assertParsed<T>(result: z.SafeParseReturnType<unknown, T>): T {

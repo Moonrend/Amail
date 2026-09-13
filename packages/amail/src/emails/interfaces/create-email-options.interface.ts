@@ -1,8 +1,8 @@
 import type { Response, Tag, Attachment } from '../../interfaces.js';
 
 export interface CreateEmailOptions {
-  /** Sender email address. Use `"Name <sender@domain.com>"` format for a friendly name. */
-  from: string;
+  /** 可选显示名，或 `"名字 <任意邮箱>"`。邮箱部分会被通道的发件地址覆盖。 */
+  from?: string;
   /** Recipient email address. Max 50. */
   to: string | string[];
   /** Email subject. */
@@ -23,9 +23,9 @@ export interface CreateEmailOptions {
   tags?: Tag[];
   /** Filename and content of attachments. */
   attachments?: Attachment[];
-  /** Schedule email to be sent later. ISO 8601 format. */
+  /** Schedule email to be sent later. ISO 8601 or `in 5 minutes`. */
   scheduledAt?: string;
-  /** SMTP provider ID to use for sending (from `amail.emails.providers()`). */
+  /** SMTP 通道 ID，默认 `auto`。 */
   providerId?: string;
   /** @deprecated Use `providerId` instead. */
   provider?: string;

@@ -10,6 +10,7 @@ COPY package.json package-lock.json ./
 COPY packages/server/package.json packages/server/
 COPY packages/amail/package.json packages/amail/
 COPY packages/cli/package.json packages/cli/
+COPY packages/web/package.json packages/web/
 
 # Install dependencies
 RUN npm ci
@@ -17,7 +18,8 @@ RUN npm ci
 # Copy entire source (includes drizzle.config.ts, migrations, templates, etc.)
 COPY . .
 
-# Build
+# Build admin SPA then the server
+RUN npm --workspace=web run build
 RUN npm --workspace=@amail/server run build
 
 # ── Production stage ───────────────────────────────────────────────
@@ -32,12 +34,14 @@ COPY package.json package-lock.json ./
 COPY packages/server/package.json packages/server/
 COPY packages/amail/package.json packages/amail/
 COPY packages/cli/package.json packages/cli/
+COPY packages/web/package.json packages/web/
 
 # Install production dependencies only
 RUN npm ci --omit=dev
 
 # Copy built files and drizzle config (for operational use)
 COPY --from=builder /app/packages/server/dist packages/server/dist
+COPY --from=builder /app/packages/web/dist packages/web/dist
 COPY --from=builder /app/drizzle.config.ts ./
 
 # Create data directory

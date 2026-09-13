@@ -17,6 +17,20 @@ test('normalizes provider_id into provider for SDK-compatible requests', () => {
   }
 })
 
+test('defaults missing provider_id to auto and allows omitting from', () => {
+  const parsed = parseSendEmailBody({
+    to: 'user@example.com',
+    subject: 'Hello',
+    text: 'Hello',
+  })
+
+  assert.equal(parsed.success, true)
+  if (parsed.success) {
+    assert.equal(parsed.data.provider, 'auto')
+    assert.equal(parsed.data.from, undefined)
+  }
+})
+
 test('keeps provider alias for backward-compatible requests', () => {
   const parsed = parseSendEmailBody({
     provider: 'auto',
@@ -30,4 +44,12 @@ test('keeps provider alias for backward-compatible requests', () => {
   if (parsed.success) {
     assert.equal(parsed.data.provider, 'auto')
   }
+})
+
+test('rejects send payload without html or text', () => {
+  const parsed = parseSendEmailBody({
+    to: 'user@example.com',
+    subject: 'Hello',
+  })
+  assert.equal(parsed.success, false)
 })

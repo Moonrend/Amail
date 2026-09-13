@@ -36,3 +36,12 @@ import EncryptionKeyGenerator from '../.vitepress/theme/components/EncryptionKey
 | `cram-md5` | CRAM-MD5 |
 | `oauth2` | OAuth2 |
 | `none` | 无认证 |
+
+## 发件人覆盖
+
+每条发件通道在详情页有独立的「发件人覆盖」：
+
+- **发件地址**：真正发出去的邮箱，API 不能改掉这一段
+- **默认显示名**：请求没传 `from` 时使用
+
+API 若传入 `from`，只会保留显示名（`张三` 或 `张三 <other@x.com>`），邮箱一律换成通道配置，并格式化为 `名字 <邮箱>`。

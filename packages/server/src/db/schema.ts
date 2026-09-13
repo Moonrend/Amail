@@ -57,6 +57,7 @@ export const emailLogs = sqliteTable('email_logs', {
   queuedAt: text('queued_at').notNull().default(''),
   sentAt: text('sent_at'),
   createdAt: text('created_at').notNull().default(''),
+  payload: text('payload'),
 }, (table) => [
   index('idx_email_logs_status').on(table.status),
   index('idx_email_logs_api_key').on(table.apiKeyId),

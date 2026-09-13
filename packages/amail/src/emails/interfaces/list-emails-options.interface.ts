@@ -7,16 +7,24 @@ export interface ListEmailsOptions {
 }
 
 export interface ListEmailsResponseSuccess {
+  object?: 'list';
+  has_more: boolean;
   data: Array<{
+    object?: 'email';
     id: string;
     from: string;
     to: string[];
     subject: string;
+    cc: string[];
+    bcc: string[];
+    reply_to: string[];
+    last_event: string;
     status: string;
+    scheduled_at: string | null;
     created_at: string;
     sent_at: string | null;
+    message_id: string | null;
   }>;
-  has_more?: boolean;
 }
 
 export type ListEmailsResponse = Response<ListEmailsResponseSuccess>;

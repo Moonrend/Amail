@@ -96,6 +96,7 @@ export async function analyticsRoutes(app: FastifyInstance): Promise<void> {
       message_id: emailLogs.messageId,
       created_at: emailLogs.createdAt,
       sent_at: emailLogs.sentAt,
+      scheduled_at: emailLogs.scheduledAt,
       key_name: apiKeys.name,
       key_prefix: apiKeys.keyPrefix,
       provider_name: smtpConfigs.name,

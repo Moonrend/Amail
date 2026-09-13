@@ -7,3 +7,14 @@ export interface CancelEmailResponseSuccess {
 }
 
 export type CancelEmailResponse = Response<CancelEmailResponseSuccess>;
+
+export interface UpdateEmailOptions {
+  scheduledAt: string;
+}
+
+export interface UpdateEmailResponseSuccess {
+  object: string;
+  id: string;
+}
+
+export type UpdateEmailResponse = Response<UpdateEmailResponseSuccess>;

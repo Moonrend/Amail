@@ -1,13 +1,16 @@
 import { nanoid } from 'nanoid'
-import { eq, sql } from 'drizzle-orm'
+import { eq, sql, and } from 'drizzle-orm'
 import { getDb } from '../db/index.js'
-import { emailLogs, analyticsDaily } from '../db/schema.js'
+import { emailLogs, analyticsDaily, type EmailLog } from '../db/schema.js'
 import { now } from '../db/timestamp.js'
 import { selectSmtpConfig, getSmtpConfigById, sendEmail } from '../smtp/manager.js'
-import { validationError } from '../errors.js'
+import { normalizeAddressList, resolveFrom } from './from-address.js'
+import { parseScheduledAt, isFuture } from './scheduled-at.js'
+import { parsePayload, type StoredEmailPayload } from './email-status.js'
+import { isAppError, notFound, validationError } from '../errors.js'
 
 export interface SendEmailInput {
-  from: string
+  from?: string
   to: string | string[]
   subject: string
   html?: string
@@ -28,20 +31,13 @@ export interface SendEmailInput {
   provider: string
 }
 
-function toArray(val: string | string[] | undefined): string[] {
-  if (!val) return []
-  return Array.isArray(val) ? val : [val]
+export interface SendEmailResult {
+  id: string
+  status: string
 }
 
-function parseFrom(from: string): { name?: string; address: string } {
-  const match = from.match(/^"?([^"<]*)"?\s*<([^>]+)>$/)
-  if (match) {
-    return { name: match[1].trim() || undefined, address: match[2].trim() }
-  }
-  return { address: from.trim() }
-}
-
-function recordAnalytics(db: ReturnType<typeof getDb>, apiKeyId: string, delivered: boolean): void {
+function recordAnalytics(db: ReturnType<typeof getDb>, apiKeyId: string | null, delivered: boolean): void {
+  if (!apiKeyId) return
   const today = new Date().toISOString().slice(0, 10)
   db.insert(analyticsDaily).values({
     id: nanoid(),
@@ -65,63 +61,24 @@ function recordAnalytics(db: ReturnType<typeof getDb>, apiKeyId: string, deliver
   }).run()
 }
 
-export async function processSendEmail(
-  input: SendEmailInput,
-  apiKeyId: string,
-  idempotencyKey?: string,
-): Promise<{ id: string }> {
-  const db = getDb()
+function mailOptionsFromLog(row: EmailLog, payload: StoredEmailPayload) {
+  let toAddresses: string[] = []
+  try { toAddresses = JSON.parse(row.toAddresses) } catch { toAddresses = [row.toAddresses] }
 
-  // Check idempotency
-  if (idempotencyKey) {
-    const existing = db.select({ id: emailLogs.id })
-      .from(emailLogs)
-      .where(eq(emailLogs.idempotencyKey, idempotencyKey))
-      .get()
-    if (existing) return { id: existing.id }
-  }
-
-  const emailId = nanoid(21)
-  const toAddresses = toArray(input.to)
-  const replyTo = toArray(input.reply_to)
-
-  // Select SMTP config
-  const fromParsed = parseFrom(input.from)
-  const smtpConfig = input.provider === 'auto'
-    ? await selectSmtpConfig(fromParsed.address)
-    : await getSmtpConfigById(input.provider)
-
-  // Resolve from address
-  let fromAddress: string
-  if (smtpConfig.fromAddress) {
-    fromAddress = smtpConfig.fromName
-      ? `${smtpConfig.fromName} <${smtpConfig.fromAddress}>`
-      : smtpConfig.fromAddress
-  } else {
-    fromAddress = input.from || smtpConfig.username || ''
-    if (!fromAddress) {
-      throw validationError('No sender address: provide a "from" field or configure from_address on the SMTP provider')
-    }
-  }
-
-  // Build nodemailer options
-  const mailOptions: any = {
-    from: fromAddress,
+  const mailOptions: Record<string, unknown> = {
+    from: row.fromAddress,
     to: toAddresses.join(', '),
-    subject: input.subject,
-    html: input.html,
-    text: input.text,
+    subject: row.subject,
+    html: payload.html || undefined,
+    text: payload.text || undefined,
   }
 
-  const ccList = toArray(input.cc)
-  const bccList = toArray(input.bcc)
-  if (ccList.length) mailOptions.cc = ccList.join(', ')
-  if (bccList.length) mailOptions.bcc = bccList.join(', ')
-  if (replyTo.length) mailOptions.replyTo = replyTo.join(', ')
-  if (input.headers) mailOptions.headers = input.headers
-
-  if (input.attachments?.length) {
-    mailOptions.attachments = input.attachments.map((a) => ({
+  if (payload.cc?.length) mailOptions.cc = payload.cc.join(', ')
+  if (payload.bcc?.length) mailOptions.bcc = payload.bcc.join(', ')
+  if (payload.reply_to?.length) mailOptions.replyTo = payload.reply_to.join(', ')
+  if (payload.headers) mailOptions.headers = payload.headers
+  if (payload.attachments?.length) {
+    mailOptions.attachments = payload.attachments.map((a) => ({
       content: a.content,
       filename: a.filename,
       path: a.path,
@@ -129,8 +86,94 @@ export async function processSendEmail(
       cid: a.content_id,
     }))
   }
+  return mailOptions
+}
 
-  // Log to database
+export async function deliverQueuedEmail(row: EmailLog): Promise<void> {
+  const db = getDb()
+  if (!row.smtpConfigId) throw validationError('邮件没有关联发件通道')
+
+  const payload = parsePayload(row.payload)
+  const mailOptions = mailOptionsFromLog(row, payload)
+
+  db.update(emailLogs).set({ status: 'sending' }).where(eq(emailLogs.id, row.id)).run()
+
+  try {
+    const result = await sendEmail(row.smtpConfigId, mailOptions)
+    db.transaction(() => {
+      db.update(emailLogs).set({
+        status: 'delivered',
+        messageId: result.messageId,
+        sentAt: now(),
+      }).where(eq(emailLogs.id, row.id)).run()
+      recordAnalytics(db, row.apiKeyId, true)
+    })
+  } catch (err: any) {
+    db.transaction(() => {
+      db.update(emailLogs).set({
+        status: 'failed',
+        errorMessage: err.message,
+        sentAt: now(),
+      }).where(eq(emailLogs.id, row.id)).run()
+      recordAnalytics(db, row.apiKeyId, false)
+    })
+    throw err
+  }
+}
+
+export async function processSendEmail(
+  input: SendEmailInput,
+  apiKeyId: string | null,
+  idempotencyKey?: string,
+): Promise<SendEmailResult> {
+  const db = getDb()
+
+  if (idempotencyKey) {
+    const existing = db.select({ id: emailLogs.id, status: emailLogs.status })
+      .from(emailLogs)
+      .where(eq(emailLogs.idempotencyKey, idempotencyKey))
+      .get()
+    if (existing) return existing
+  }
+
+  const toAddresses = normalizeAddressList(input.to)
+  const replyTo = normalizeAddressList(input.reply_to)
+  const ccList = normalizeAddressList(input.cc)
+  const bccList = normalizeAddressList(input.bcc)
+
+  const smtpConfig = input.provider === 'auto'
+    ? await selectSmtpConfig()
+    : await getSmtpConfigById(input.provider)
+
+  const fromAddress = resolveFrom(input.from, smtpConfig)
+
+  let scheduledAt: string | null = null
+  let status: 'queued' | 'scheduled' = 'queued'
+  if (input.scheduled_at) {
+    let when: Date
+    try {
+      when = parseScheduledAt(input.scheduled_at)
+    } catch (err: any) {
+      throw validationError(err.message || 'Invalid scheduled_at')
+    }
+    if (isFuture(when)) {
+      scheduledAt = when.toISOString()
+      status = 'scheduled'
+    }
+  }
+
+  const payload: StoredEmailPayload = {
+    html: input.html ?? null,
+    text: input.text ?? null,
+    cc: ccList,
+    bcc: bccList,
+    reply_to: replyTo,
+    headers: input.headers ?? null,
+    tags: input.tags ?? null,
+    attachments: input.attachments ?? null,
+  }
+
+  const emailId = nanoid(21)
   const ts = now()
   db.insert(emailLogs).values({
     id: emailId,
@@ -143,40 +186,130 @@ export async function processSendEmail(
     hasText: input.text ? 1 : 0,
     hasAttachments: input.attachments?.length ? 1 : 0,
     attachmentCount: input.attachments?.length || 0,
-    status: 'queued',
+    status,
     idempotencyKey: idempotencyKey || null,
-    scheduledAt: input.scheduled_at || null,
+    scheduledAt,
     queuedAt: ts,
     createdAt: ts,
+    payload: JSON.stringify(payload),
   }).run()
 
-  // Send immediately
+  if (status === 'scheduled') return { id: emailId, status }
+
+  const row = db.select().from(emailLogs).where(eq(emailLogs.id, emailId)).get()!
   try {
-    db.update(emailLogs).set({ status: 'sending' }).where(eq(emailLogs.id, emailId)).run()
+    await deliverQueuedEmail(row)
+    return { id: emailId, status: 'delivered' }
+  } catch {
+    return { id: emailId, status: 'failed' }
+  }
+}
 
-    const result = await sendEmail(smtpConfig.id, mailOptions)
-
-    db.transaction(() => {
-      db.update(emailLogs).set({
-        status: 'delivered',
-        messageId: result.messageId,
-        sentAt: now(),
-      }).where(eq(emailLogs.id, emailId)).run()
-      recordAnalytics(db, apiKeyId, true)
-    })
-
-  } catch (err: any) {
-    db.transaction(() => {
-      db.update(emailLogs).set({
-        status: 'failed',
-        errorMessage: err.message,
-        sentAt: now(),
-      }).where(eq(emailLogs.id, emailId)).run()
-      recordAnalytics(db, apiKeyId, false)
-    })
-
-    throw err
+export async function processBatchEmails(
+  emails: SendEmailInput[],
+  apiKeyId: string | null,
+  opts: { validation: 'strict' | 'permissive'; idempotencyKey?: string },
+): Promise<{ data: Array<{ id: string }>; errors?: Array<{ index: number; message: string }> }> {
+  if (opts.validation === 'strict' && emails.some((e) => e.attachments?.length)) {
+    throw validationError('attachments are not supported in batch')
   }
 
-  return { id: emailId }
+  if (opts.idempotencyKey) {
+    const db = getDb()
+    const existing = db.select({ id: emailLogs.id, idempotencyKey: emailLogs.idempotencyKey })
+      .from(emailLogs)
+      .all()
+      .filter((r) => r.idempotencyKey?.startsWith(`${opts.idempotencyKey}#`))
+      .sort((a, b) => Number(a.idempotencyKey!.split('#')[1]) - Number(b.idempotencyKey!.split('#')[1]))
+    if (existing.length) return { data: existing.map((r) => ({ id: r.id })) }
+  }
+
+  const prepared: Array<{ index: number; input: SendEmailInput } | { index: number; error: string }> = []
+  for (let i = 0; i < emails.length; i++) {
+    const email = emails[i]
+    if (email.attachments?.length) {
+      prepared.push({ index: i, error: 'attachments are not supported in batch' })
+      continue
+    }
+    try {
+      const smtpConfig = email.provider === 'auto'
+        ? await selectSmtpConfig()
+        : await getSmtpConfigById(email.provider)
+      resolveFrom(email.from, smtpConfig)
+      if (email.scheduled_at) parseScheduledAt(email.scheduled_at)
+      prepared.push({ index: i, input: email })
+    } catch (err: any) {
+      prepared.push({ index: i, error: isAppError(err) ? err.message : (err.message || 'Invalid email') })
+    }
+  }
+
+  const errors = prepared.filter((p): p is { index: number; error: string } => 'error' in p)
+  if (opts.validation === 'strict' && errors.length) {
+    throw validationError(errors.map((e) => `#${e.index}: ${e.error}`).join('; '))
+  }
+
+  const data: Array<{ id: string }> = []
+  const sendErrors = [...errors]
+  for (const item of prepared) {
+    if ('error' in item) continue
+    const result = await processSendEmail(
+      item.input,
+      apiKeyId,
+      opts.idempotencyKey ? `${opts.idempotencyKey}#${item.index}` : undefined,
+    )
+    data.push({ id: result.id })
+  }
+
+  if (opts.validation === 'permissive') {
+    return { data, errors: sendErrors.map((e) => ({ index: e.index, message: e.error })) }
+  }
+  return { data }
+}
+
+export async function updateScheduledEmail(id: string, scheduledAtRaw: string): Promise<{ object: string; id: string }> {
+  const db = getDb()
+  const row = db.select().from(emailLogs).where(eq(emailLogs.id, id)).get()
+  if (!row) throw notFound('Email not found')
+  if (row.status !== 'scheduled') throw validationError('Can only update scheduled emails')
+
+  let when: Date
+  try {
+    when = parseScheduledAt(scheduledAtRaw)
+  } catch (err: any) {
+    throw validationError(err.message || 'Invalid scheduled_at')
+  }
+
+  if (!isFuture(when)) {
+    db.update(emailLogs).set({ scheduledAt: when.toISOString(), status: 'queued' }).where(eq(emailLogs.id, id)).run()
+    const fresh = db.select().from(emailLogs).where(eq(emailLogs.id, id)).get()!
+    await deliverQueuedEmail(fresh)
+    return { object: 'email', id }
+  }
+
+  db.update(emailLogs).set({ scheduledAt: when.toISOString() }).where(eq(emailLogs.id, id)).run()
+  return { object: 'email', id }
+}
+
+export async function processDueScheduledEmails(): Promise<number> {
+  const db = getDb()
+  const rows = db.select().from(emailLogs).where(eq(emailLogs.status, 'scheduled')).all()
+  const due = rows.filter((r) => r.scheduledAt && !Number.isNaN(new Date(r.scheduledAt).getTime()) && new Date(r.scheduledAt).getTime() <= Date.now())
+
+  let sent = 0
+  for (const row of due) {
+    const claimed = db.update(emailLogs)
+      .set({ status: 'sending' })
+      .where(and(eq(emailLogs.id, row.id), eq(emailLogs.status, 'scheduled')))
+      .run()
+    if (!claimed.changes) continue
+    const fresh = db.select().from(emailLogs).where(eq(emailLogs.id, row.id)).get()
+    if (!fresh) continue
+    try {
+      await deliverQueuedEmail(fresh)
+      sent++
+    } catch {
+      // 已记失败
+    }
+  }
+  return sent
 }

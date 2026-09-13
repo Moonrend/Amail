@@ -117,38 +117,32 @@ async function setupFlow(rl: Interface): Promise<Config> {
 async function sendFlow(rl: Interface, config: Config): Promise<void> {
   console.log('── 📨 发送邮件 ──────────────────────────\n');
 
-  // Provider selection
-  let providerId: string | undefined;
+  let providerId = 'auto';
   const providersRes = await apiCall(config, 'GET', '/emails/providers');
   if (providersRes.ok && providersRes.data?.data?.length > 0) {
     const providers = providersRes.data.data;
-    console.log('  可用发件通道 (Provider):');
+    console.log('  可用发件通道 (回车自动选择):');
+    console.log('    0. 自动');
     providers.forEach((p: any, i: number) => {
-      console.log(`    ${i + 1}. ${p.name} (${p.host}${p.from_address ? ', ' + p.from_address : ''})`);
+      const label = p.name || p.from_address || p.host;
+      console.log(`    ${i + 1}. ${label} (${p.host}${p.from_address ? ', ' + p.from_address : ''})`);
     });
-    while (!providerId) {
-      const providerChoice = await ask(rl, '  选择 Provider 编号: ');
-      const idx = parseInt(providerChoice, 10);
-      if (idx > 0 && idx <= providers.length) {
-        providerId = providers[idx - 1].id;
-        console.log(`  ✅ 已选择: ${providers[idx - 1].name}`);
-      } else {
-        console.log('  ⚠️  请选择有效的 Provider 编号');
-      }
+    const providerChoice = await ask(rl, '  选择编号 (默认 0): ', '0');
+    const idx = parseInt(providerChoice, 10);
+    if (idx > 0 && idx <= providers.length) {
+      providerId = providers[idx - 1].id;
+      console.log(`  ✅ 已选择: ${providers[idx - 1].name || providers[idx - 1].id}`);
+    } else {
+      console.log('  ✅ 自动选择发件通道');
     }
     console.log();
   } else {
-    console.log('  ❌ 未找到可用 Provider，请先在管理后台添加 SMTP 配置');
+    console.log('  ❌ 未找到可用通道，请先在管理后台添加 SMTP 配置');
     return;
   }
 
-  // From (optional if provider has from_address)
-  const from = await ask(rl, '  发件人 (回车使用通道默认地址): ');
-
-  // To
+  const from = await ask(rl, '  发件人显示名 (回车使用通道默认): ');
   const to = await askRequired(rl, '  收件人 (多个用逗号分隔): ');
-
-  // Subject
   const subject = await askRequired(rl, '  主题: ');
 
   // Content type
@@ -177,11 +171,11 @@ async function sendFlow(rl: Interface, config: Config): Promise<void> {
   // Build payload
   const toList = to.split(',').map((s) => s.trim()).filter(Boolean);
   const payload: Record<string, unknown> = {
-    from,
     to: toList.length === 1 ? toList[0] : toList,
     subject,
   };
-  payload.provider_id = providerId;
+  if (providerId !== 'auto') payload.provider_id = providerId;
+  if (from) payload.from = from;
   if (html) payload.html = html;
   if (text) payload.text = text;
   if (cc) {
@@ -196,8 +190,8 @@ async function sendFlow(rl: Interface, config: Config): Promise<void> {
 
   // Confirm
   console.log('\n── 📋 邮件摘要 ──────────────────────────');
-  console.log(`  通道ID:  ${providerId}`);
-  console.log(`  发件人:  ${from}`);
+  console.log(`  通道:    ${providerId === 'auto' ? '自动' : providerId}`);
+  console.log(`  发件人:  ${from || '(通道默认，邮箱由通道覆盖)'}`);
   console.log(`  收件人:  ${to}`);
   console.log(`  主题:    ${subject}`);
   console.log(`  内容:    ${(html || text || '').substring(0, 80)}${(html || text || '').length > 80 ? '...' : ''}`);

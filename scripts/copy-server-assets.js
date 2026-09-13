@@ -9,7 +9,6 @@ const serverRoot = join(root, 'packages', 'server')
 const distRoot = join(serverRoot, 'dist')
 
 const assets = [
-  { from: 'src/web', to: 'web', required: true },
   { from: 'src/db/migrations', to: 'db/migrations', required: true },
 ]
 

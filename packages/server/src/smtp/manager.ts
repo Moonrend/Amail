@@ -1,6 +1,6 @@
 import nodemailer from 'nodemailer'
 import type { Transporter } from 'nodemailer'
-import { eq, or, isNull, desc } from 'drizzle-orm'
+import { eq, desc } from 'drizzle-orm'
 import { getDb } from '../db/index.js'
 import { smtpConfigs, type SmtpConfig } from '../db/schema.js'
 import { now } from '../db/timestamp.js'
@@ -121,25 +121,15 @@ async function getTransporter(configId: string): Promise<{ transporter: Transpor
   return { transporter, config }
 }
 
-export async function selectSmtpConfig(fromAddress: string): Promise<SmtpConfig> {
+export async function selectSmtpConfig(): Promise<SmtpConfig> {
   const db = getDb()
-
-  const matched = db.select()
-    .from(smtpConfigs)
-    .where(or(eq(smtpConfigs.fromAddress, fromAddress), isNull(smtpConfigs.fromAddress)))
-    .orderBy(desc(smtpConfigs.createdAt))
-    .limit(1)
-    .get()
-
-  if (matched) return matched
-
   const fallback = db.select()
     .from(smtpConfigs)
-    .orderBy(desc(smtpConfigs.createdAt))
+    .orderBy(desc(smtpConfigs.priority), desc(smtpConfigs.createdAt))
     .limit(1)
     .get()
 
-  if (!fallback) throw notFound('No SMTP configuration available. Please add one in the admin panel.')
+  if (!fallback) throw notFound('没有可用的发件通道，请先在管理后台添加 SMTP 配置。')
   return fallback
 }
 
@@ -150,16 +140,23 @@ export async function getSmtpConfigById(id: string): Promise<SmtpConfig> {
   return config
 }
 
-export async function listSmtpConfigs(): Promise<Array<{ id: string; name: string | null; host: string; from_address: string | null }>> {
+export async function listSmtpConfigs(): Promise<Array<{
+  id: string
+  name: string | null
+  host: string
+  from_address: string | null
+  from_name: string | null
+}>> {
   const db = getDb()
   return db.select({
     id: smtpConfigs.id,
     name: smtpConfigs.name,
     host: smtpConfigs.host,
     from_address: smtpConfigs.fromAddress,
+    from_name: smtpConfigs.fromName,
   })
     .from(smtpConfigs)
-    .orderBy(desc(smtpConfigs.createdAt))
+    .orderBy(desc(smtpConfigs.priority), desc(smtpConfigs.createdAt))
     .all()
 }
 

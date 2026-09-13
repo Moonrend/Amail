@@ -6,21 +6,24 @@ import { authenticateAdmin } from '../auth/middleware.js'
 import { getDb } from '../db/index.js'
 import { smtpConfigs } from '../db/schema.js'
 import { now } from '../db/timestamp.js'
-import { encrypt, decrypt } from '../crypto.js'
+import { encrypt } from '../crypto.js'
 import { testSmtpConnection, invalidateTransporter, sendEmail } from '../smtp/manager.js'
 import { discoverSmtpConfig } from '../smtp/autoconfig.js'
+import { formatMailAddress } from '../services/from-address.js'
 
 function escHtml(s: string | null | undefined): string {
   if (!s) return ''
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+const authTypeEnum = z.enum(['password', 'oauth2', 'plain', 'login', 'cram-md5', 'none'])
+
 const smtpConfigSchema = z.object({
-  name: z.string().max(100).optional(),
+  name: z.string().max(100).nullish(),
   host: z.string().min(1),
   port: z.number().int().min(1).max(65535),
   secure: z.boolean().default(false),
-  auth_type: z.enum(['password', 'oauth2', 'plain', 'login', 'cram-md5', 'none']).default('password'),
+  auth_type: authTypeEnum.default('password'),
   username: z.string().optional(),
   password: z.string().optional(),
   oauth2_client_id: z.string().optional(),
@@ -31,7 +34,21 @@ const smtpConfigSchema = z.object({
   from_name: z.string().nullish(),
 })
 
-const smtpConfigUpdateSchema = smtpConfigSchema.omit({ name: true }).partial()
+const smtpConfigUpdateSchema = z.object({
+  name: z.string().max(100).nullish(),
+  host: z.string().min(1).optional(),
+  port: z.number().int().min(1).max(65535).optional(),
+  secure: z.boolean().optional(),
+  auth_type: authTypeEnum.optional(),
+  username: z.string().optional(),
+  password: z.string().optional(),
+  oauth2_client_id: z.string().optional(),
+  oauth2_client_secret: z.string().optional(),
+  oauth2_refresh_token: z.string().optional(),
+  oauth2_tenant_id: z.string().optional(),
+  from_address: z.string().nullish(),
+  from_name: z.string().nullish(),
+})
 
 function encryptSensitiveFields(data: any) {
   const result: any = { ...data }
@@ -44,21 +61,26 @@ function encryptSensitiveFields(data: any) {
   return result
 }
 
-function decryptSensitiveFields(row: any) {
-  const result = { ...row }
-  if (result.passwordEncrypted) {
-    try { result.password = decrypt(result.passwordEncrypted) } catch { /* ignore */ }
+function serializeSmtpConfig(row: typeof smtpConfigs.$inferSelect) {
+  return {
+    id: row.id,
+    name: row.name,
+    host: row.host,
+    port: row.port,
+    secure: row.secure === 1,
+    auth_type: row.authType,
+    username: row.username,
+    from_address: row.fromAddress,
+    from_name: row.fromName,
+    priority: row.priority,
+    oauth2_client_id: row.oauth2ClientId,
+    oauth2_tenant_id: row.oauth2TenantId,
+    has_password: Boolean(row.passwordEncrypted),
+    has_oauth2_secret: Boolean(row.oauth2ClientSecretEncrypted),
+    has_oauth2_refresh: Boolean(row.oauth2RefreshTokenEncrypted),
+    created_at: row.createdAt,
+    updated_at: row.updatedAt,
   }
-  if (result.oauth2ClientSecretEncrypted) {
-    try { result.oauth2_client_secret = decrypt(result.oauth2ClientSecretEncrypted) } catch { /* ignore */ }
-  }
-  if (result.oauth2RefreshTokenEncrypted) {
-    try { result.oauth2_refresh_token = decrypt(result.oauth2RefreshTokenEncrypted) } catch { /* ignore */ }
-  }
-  delete result.passwordEncrypted
-  delete result.oauth2ClientSecretEncrypted
-  delete result.oauth2RefreshTokenEncrypted
-  return result
 }
 
 export async function smtpConfigRoutes(app: FastifyInstance): Promise<void> {
@@ -85,7 +107,7 @@ export async function smtpConfigRoutes(app: FastifyInstance): Promise<void> {
 
     const db = getDb()
     const rows = db.select().from(smtpConfigs).orderBy(desc(smtpConfigs.createdAt)).all()
-    return reply.send(rows.map(decryptSensitiveFields))
+    return reply.send(rows.map(serializeSmtpConfig))
   })
 
   // POST /api/smtp-configs — Create SMTP config
@@ -122,7 +144,7 @@ export async function smtpConfigRoutes(app: FastifyInstance): Promise<void> {
     }).run()
 
     const row = db.select().from(smtpConfigs).where(eq(smtpConfigs.id, id)).get()!
-    return reply.code(201).send(decryptSensitiveFields(row))
+    return reply.code(201).send(serializeSmtpConfig(row))
   })
 
   // GET /api/smtp-configs/:id
@@ -132,7 +154,7 @@ export async function smtpConfigRoutes(app: FastifyInstance): Promise<void> {
     const db = getDb()
     const row = db.select().from(smtpConfigs).where(eq(smtpConfigs.id, request.params.id)).get()
     if (!row) return reply.code(404).send({ error: 'Not found' })
-    return reply.send(decryptSensitiveFields(row))
+    return reply.send(serializeSmtpConfig(row))
   })
 
   // PUT /api/smtp-configs/:id
@@ -153,6 +175,7 @@ export async function smtpConfigRoutes(app: FastifyInstance): Promise<void> {
     // Build partial update object mapping API field names to schema column names
     const updates: Record<string, any> = {}
     const fieldMap: Record<string, string> = {
+      name: 'name',
       host: 'host', port: 'port', secure: 'secure',
       auth_type: 'authType', username: 'username',
       password_encrypted: 'passwordEncrypted',
@@ -176,7 +199,7 @@ export async function smtpConfigRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const row = db.select().from(smtpConfigs).where(eq(smtpConfigs.id, request.params.id)).get()!
-    return reply.send(decryptSensitiveFields(row))
+    return reply.send(serializeSmtpConfig(row))
   })
 
   // DELETE /api/smtp-configs/:id
@@ -211,8 +234,7 @@ export async function smtpConfigRoutes(app: FastifyInstance): Promise<void> {
     if (!config) return reply.code(404).send({ error: 'Not found' })
 
     const fromAddress = config.fromAddress || config.username || 'test@amail.local'
-    const fromName = config.fromName || 'Amail'
-    const from = fromName ? `${fromName} <${fromAddress}>` : fromAddress
+    const from = formatMailAddress(config.fromName || 'Amail', fromAddress)
 
     try {
       const result = await sendEmail(request.params.id, {

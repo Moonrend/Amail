@@ -64,9 +64,9 @@ docker compose up -d
 打开 `http://localhost:3000`：
 
 1. 输入 `ADMIN_TOKEN`
-2. 添加 SMTP 配置
+2. 添加发件通道，并在详情里填写「发件人覆盖」
 3. 创建 API Key
-4. 复制 API Key 和 SMTP Provider ID
+4. 复制 API Key
 
 ## 5. 使用 Node.js SDK 发信
 
@@ -79,11 +79,9 @@ import { Amail } from '@wydev/amail'
 
 const amail = new Amail('am_your_api_key', {
   baseUrl: 'http://localhost:3000',
-  providerId: 'smtp_provider_id',
 })
 
 await amail.emails.send({
-  from: '示例 <hello@example.com>',
   to: 'user@example.com',
   subject: '你好',
   text: '测试邮件',

@@ -17,41 +17,15 @@ import type {
 import type {
   CancelEmailResponse,
   CancelEmailResponseSuccess,
+  UpdateEmailOptions,
+  UpdateEmailResponse,
+  UpdateEmailResponseSuccess,
 } from './interfaces/cancel-email-options.interface.js';
 import type {
   ListProvidersResponse,
   ListProvidersResponseSuccess,
 } from './interfaces/list-providers.interface.js';
-
-function parseEmailToApiOptions(email: CreateEmailOptions, defaultProviderId?: string) {
-  const providerId = email.providerId ?? email.provider ?? defaultProviderId;
-  if (!providerId) {
-    throw new Error(
-      'Missing providerId. Set `providerId` in payload or pass default `providerId` to `new Amail(...)`.',
-    );
-  }
-  return {
-    from: email.from,
-    to: email.to,
-    subject: email.subject,
-    html: email.html,
-    text: email.text,
-    cc: email.cc,
-    bcc: email.bcc,
-    reply_to: email.replyTo,
-    headers: email.headers,
-    tags: email.tags,
-    attachments: email.attachments?.map((a) => ({
-      content: a.content,
-      filename: a.filename,
-      path: a.path,
-      content_type: a.contentType,
-      content_id: a.contentId,
-    })),
-    scheduled_at: email.scheduledAt,
-    provider_id: providerId,
-  };
-}
+import { parseEmailToApiOptions } from './parse-email.js';
 
 function buildPaginationQuery(options: ListEmailsOptions): string {
   const params = new URLSearchParams();
@@ -115,6 +89,30 @@ export class Emails {
   async cancel(id: string): Promise<CancelEmailResponse> {
     const data = await this.amail.post<CancelEmailResponseSuccess>(
       `/emails/${id}/cancel`,
+    );
+    return data;
+  }
+
+  /**
+   * Cancel via DELETE /emails/:id. Same as `cancel`.
+   */
+  async remove(id: string): Promise<CancelEmailResponse> {
+    const data = await this.amail.delete<CancelEmailResponseSuccess>(
+      `/emails/${id}`,
+    );
+    return data;
+  }
+
+  /**
+   * Update a scheduled email's send time.
+   */
+  async update(
+    id: string,
+    payload: UpdateEmailOptions,
+  ): Promise<UpdateEmailResponse> {
+    const data = await this.amail.patch<UpdateEmailResponseSuccess>(
+      `/emails/${id}`,
+      { scheduled_at: payload.scheduledAt },
     );
     return data;
   }
