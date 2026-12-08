@@ -25,7 +25,7 @@ RUN npm --workspace=@amail/server run build
 # ── Production stage ───────────────────────────────────────────────
 FROM node:20-alpine AS production
 
-RUN corepack enable
+RUN corepack enable && apk add --no-cache su-exec
 
 WORKDIR /app
 
@@ -44,8 +44,10 @@ COPY --from=builder /app/packages/server/dist packages/server/dist
 COPY --from=builder /app/packages/web/dist packages/web/dist
 COPY --from=builder /app/drizzle.config.ts ./
 
-# Create data directory
-RUN mkdir -p /data
+COPY scripts/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+
+# Create data directory owned by the unprivileged runtime user
+RUN chmod 755 /usr/local/bin/docker-entrypoint.sh && mkdir -p /data && chown node:node /data
 
 # Environment
 ENV NODE_ENV=production
@@ -59,4 +61,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD wget -qO- http://127.0.0.1:3000/health || exit 1
 
+ENTRYPOINT ["docker-entrypoint.sh"]
 CMD ["node", "packages/server/dist/index.js"]

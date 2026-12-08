@@ -27,9 +27,8 @@ export type ErrorResponse = {
 export type Tag = { name: string; value: string };
 
 export interface Attachment {
-  content?: string | Buffer;
+  content: string | Buffer;
   filename?: string;
-  path?: string;
   contentType?: string;
   contentId?: string;
 }

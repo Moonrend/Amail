@@ -1,3 +1,5 @@
+import type { EmailAttachmentInput } from './attachments.js'
+
 export function lastEventFromStatus(status: string): string {
   if (status === 'cancelled') return 'canceled'
   if (status === 'sending') return 'sent'
@@ -12,13 +14,7 @@ export interface StoredEmailPayload {
   reply_to?: string[]
   headers?: Record<string, string> | null
   tags?: Array<{ name: string; value: string }> | null
-  attachments?: Array<{
-    content?: string | Buffer
-    filename?: string
-    path?: string
-    content_type?: string
-    content_id?: string
-  }> | null
+  attachments?: Array<Partial<EmailAttachmentInput>> | null
 }
 
 export function parsePayload(raw: string | null | undefined): StoredEmailPayload {

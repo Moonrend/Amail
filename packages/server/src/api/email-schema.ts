@@ -1,6 +1,15 @@
 import { z } from 'zod'
 import { validationError } from '../errors.js'
 
+// Strict: unknown keys such as `path`, `href` or `raw` are rejected so callers can only
+// supply inline content, never a file or URL source for Nodemailer to resolve.
+const attachmentSchema = z.object({
+  content: z.union([z.string(), z.instanceof(Buffer)]),
+  filename: z.string().optional(),
+  content_type: z.string().optional(),
+  content_id: z.string().optional(),
+}).strict()
+
 const sendEmailSchema = z.object({
   from: z.string().optional(),
   to: z.union([z.string(), z.array(z.string()).max(50)]),
@@ -12,13 +21,7 @@ const sendEmailSchema = z.object({
   reply_to: z.union([z.string(), z.array(z.string())]).optional(),
   headers: z.record(z.string()).optional(),
   tags: z.array(z.object({ name: z.string(), value: z.string() })).optional(),
-  attachments: z.array(z.object({
-    content: z.union([z.string(), z.instanceof(Buffer)]).optional(),
-    filename: z.string().optional(),
-    path: z.string().optional(),
-    content_type: z.string().optional(),
-    content_id: z.string().optional(),
-  })).optional(),
+  attachments: z.array(attachmentSchema).optional(),
   scheduled_at: z.string().optional(),
   provider: z.string().min(1).optional(),
   provider_id: z.string().min(1).optional(),

@@ -8,6 +8,7 @@ import { decrypt, encrypt } from '../crypto.js'
 import { refreshOAuth2Token, isTokenExpired } from './oauth.js'
 import { config as appConfig } from '../config.js'
 import { notFound } from '../errors.js'
+import { SAFE_CONTENT_ACCESS } from '../services/attachments.js'
 
 // Connection pool: configId -> transporter
 const transporterCache = new Map<string, Transporter>()
@@ -35,6 +36,7 @@ export function buildTransporterOptions(
     connectionTimeout: pool.connectionTimeoutMs,
     greetingTimeout: pool.greetingTimeoutMs,
     socketTimeout: pool.socketTimeoutMs,
+    ...SAFE_CONTENT_ACCESS,
   }
 
   switch (config.authType) {
@@ -165,7 +167,7 @@ export async function sendEmail(
   mailOptions: nodemailer.SendMailOptions,
 ): Promise<{ messageId: string; response: string }> {
   const { transporter } = await getTransporter(configId)
-  const info = await transporter.sendMail(mailOptions)
+  const info = await transporter.sendMail({ ...mailOptions, ...SAFE_CONTENT_ACCESS })
 
   return {
     messageId: info.messageId || '',

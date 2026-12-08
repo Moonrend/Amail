@@ -8,6 +8,7 @@ import { normalizeAddressList, resolveFrom } from './from-address.js'
 import { parseScheduledAt, isFuture } from './scheduled-at.js'
 import { parsePayload, type StoredEmailPayload } from './email-status.js'
 import { isAppError, notFound, validationError } from '../errors.js'
+import { SAFE_CONTENT_ACCESS, toNodemailerAttachments, type EmailAttachmentInput } from './attachments.js'
 
 export interface SendEmailInput {
   from?: string
@@ -20,13 +21,7 @@ export interface SendEmailInput {
   reply_to?: string | string[]
   headers?: Record<string, string>
   tags?: Array<{ name: string; value: string }>
-  attachments?: Array<{
-    content?: string | Buffer
-    filename?: string
-    path?: string
-    content_type?: string
-    content_id?: string
-  }>
+  attachments?: EmailAttachmentInput[]
   scheduled_at?: string
   provider: string
 }
@@ -71,6 +66,7 @@ function mailOptionsFromLog(row: EmailLog, payload: StoredEmailPayload) {
     subject: row.subject,
     html: payload.html || undefined,
     text: payload.text || undefined,
+    ...SAFE_CONTENT_ACCESS,
   }
 
   if (payload.cc?.length) mailOptions.cc = payload.cc.join(', ')
@@ -78,13 +74,7 @@ function mailOptionsFromLog(row: EmailLog, payload: StoredEmailPayload) {
   if (payload.reply_to?.length) mailOptions.replyTo = payload.reply_to.join(', ')
   if (payload.headers) mailOptions.headers = payload.headers
   if (payload.attachments?.length) {
-    mailOptions.attachments = payload.attachments.map((a) => ({
-      content: a.content,
-      filename: a.filename,
-      path: a.path,
-      contentType: a.content_type,
-      cid: a.content_id,
-    }))
+    mailOptions.attachments = toNodemailerAttachments(payload.attachments)
   }
   return mailOptions
 }
@@ -93,12 +83,10 @@ export async function deliverQueuedEmail(row: EmailLog): Promise<void> {
   const db = getDb()
   if (!row.smtpConfigId) throw validationError('邮件没有关联发件通道')
 
-  const payload = parsePayload(row.payload)
-  const mailOptions = mailOptionsFromLog(row, payload)
-
   db.update(emailLogs).set({ status: 'sending' }).where(eq(emailLogs.id, row.id)).run()
 
   try {
+    const mailOptions = mailOptionsFromLog(row, parsePayload(row.payload))
     const result = await sendEmail(row.smtpConfigId, mailOptions)
     db.transaction(() => {
       db.update(emailLogs).set({

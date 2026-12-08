@@ -3,6 +3,8 @@ services:
     image: sunwuyuan/amail:main
     container_name: amail
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${PORT:-3000}:3000"
     volumes:
