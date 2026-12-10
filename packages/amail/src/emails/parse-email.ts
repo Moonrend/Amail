@@ -21,7 +21,6 @@ export function parseEmailToApiOptions(
       ? email.attachments?.map((a) => ({
           content: a.content,
           filename: a.filename,
-          path: a.path,
           content_type: a.contentType,
           content_id: a.contentId,
         }))

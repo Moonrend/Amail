@@ -34,6 +34,17 @@ POST /emails
 | `headers` / `tags` / `attachments` | 自定义头、标签、附件 |
 | `scheduled_at` | 定时发送：ISO 8601 或 `in 5 minutes` |
 
+`attachments` 每项只接受内联内容：
+
+| 字段 | 说明 |
+| --- | --- |
+| `content` | 必填，附件内容（字符串） |
+| `filename` | 文件名 |
+| `content_type` | MIME 类型 |
+| `content_id` | 内嵌图片的 CID |
+
+出于安全考虑，服务器不会读取本地文件或拉取远程 URL：带 `path`、`href`、`raw` 等字段的附件会返回 422。
+
 请求头 `Idempotency-Key` 可用来去重。成功响应：`{ "id": "..." }`。SMTP 失败时仍返回 `id`，用查询接口看 `last_event`。
 
 ## 批量发送

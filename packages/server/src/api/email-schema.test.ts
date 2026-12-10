@@ -53,3 +53,40 @@ test('rejects send payload without html or text', () => {
   })
   assert.equal(parsed.success, false)
 })
+
+for (const source of [
+  { path: '/etc/passwd' },
+  { path: 'https://169.254.169.254/latest/meta-data/' },
+  { href: 'http://127.0.0.1:8080/admin' },
+  { raw: 'Content-Type: text/plain\r\n\r\nhello' },
+]) {
+  test(`rejects attachment with file or URL source: ${Object.keys(source)[0]}`, () => {
+    const parsed = parseSendEmailBody({
+      to: 'user@example.com',
+      subject: 'Hello',
+      text: 'Hello',
+      attachments: [{ filename: 'leak.txt', content: 'x', ...source }],
+    })
+    assert.equal(parsed.success, false)
+  })
+}
+
+test('rejects attachment without inline content', () => {
+  const parsed = parseSendEmailBody({
+    to: 'user@example.com',
+    subject: 'Hello',
+    text: 'Hello',
+    attachments: [{ filename: 'empty.txt' }],
+  })
+  assert.equal(parsed.success, false)
+})
+
+test('accepts attachment with inline content', () => {
+  const parsed = parseSendEmailBody({
+    to: 'user@example.com',
+    subject: 'Hello',
+    text: 'Hello',
+    attachments: [{ filename: 'note.txt', content: 'hello', content_type: 'text/plain' }],
+  })
+  assert.equal(parsed.success, true)
+})

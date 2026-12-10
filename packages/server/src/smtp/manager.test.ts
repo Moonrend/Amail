@@ -44,3 +44,9 @@ test('builds pooled SMTP transporter options with configured limits', () => {
   assert.equal(options.greetingTimeout, 3000)
   assert.equal(options.socketTimeout, 20000)
 })
+
+test('disables file and URL content access on every transporter', () => {
+  const options = buildTransporterOptions(makeConfig())
+  assert.equal(options.disableFileAccess, true)
+  assert.equal(options.disableUrlAccess, true)
+})
