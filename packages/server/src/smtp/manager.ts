@@ -1,5 +1,5 @@
 import nodemailer from 'nodemailer'
-import type { Transporter } from 'nodemailer'
+import type { SendMailOptions, Transporter } from 'nodemailer'
 import { eq, desc } from 'drizzle-orm'
 import { getDb } from '../db/index.js'
 import { smtpConfigs, type SmtpConfig } from '../db/schema.js'
@@ -30,6 +30,9 @@ export function buildTransporterOptions(
     host: config.host,
     port: config.port,
     secure: config.secure === 1,
+    // secure=false means STARTTLS: force the upgrade so credentials and mail
+    // are never sent over a plaintext connection. secure=true is implicit TLS.
+    requireTLS: config.secure !== 1,
     pool: true,
     maxConnections: pool.maxConnections,
     maxMessages: pool.maxMessages,
@@ -145,7 +148,6 @@ export async function getSmtpConfigById(id: string): Promise<SmtpConfig> {
 export async function listSmtpConfigs(): Promise<Array<{
   id: string
   name: string | null
-  host: string
   from_address: string | null
   from_name: string | null
 }>> {
@@ -153,7 +155,6 @@ export async function listSmtpConfigs(): Promise<Array<{
   return db.select({
     id: smtpConfigs.id,
     name: smtpConfigs.name,
-    host: smtpConfigs.host,
     from_address: smtpConfigs.fromAddress,
     from_name: smtpConfigs.fromName,
   })
@@ -164,7 +165,7 @@ export async function listSmtpConfigs(): Promise<Array<{
 
 export async function sendEmail(
   configId: string,
-  mailOptions: nodemailer.SendMailOptions,
+  mailOptions: SendMailOptions,
 ): Promise<{ messageId: string; response: string }> {
   const { transporter } = await getTransporter(configId)
   const info = await transporter.sendMail({ ...mailOptions, ...SAFE_CONTENT_ACCESS })

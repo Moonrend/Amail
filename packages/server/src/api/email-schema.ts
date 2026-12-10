@@ -19,7 +19,7 @@ const sendEmailSchema = z.object({
   cc: z.union([z.string(), z.array(z.string())]).optional(),
   bcc: z.union([z.string(), z.array(z.string())]).optional(),
   reply_to: z.union([z.string(), z.array(z.string())]).optional(),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
   tags: z.array(z.object({ name: z.string(), value: z.string() })).optional(),
   attachments: z.array(attachmentSchema).optional(),
   scheduled_at: z.string().optional(),
@@ -72,7 +72,7 @@ export function parseBatchEmailBodyPermissive(body: unknown): {
   return { emails, errors }
 }
 
-export function assertParsed<T>(result: z.SafeParseReturnType<unknown, T>): T {
+export function assertParsed<T>(result: z.ZodSafeParseResult<T>): T {
   if (result.success) return result.data
   throw validationError(result.error.issues.map((issue) => issue.message).join(', '), result.error)
 }

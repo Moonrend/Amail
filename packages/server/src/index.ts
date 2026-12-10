@@ -3,7 +3,7 @@ import cors from '@fastify/cors'
 import { fileURLToPath } from 'node:url'
 import { dirname, extname, join, resolve } from 'node:path'
 import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
-import { config } from './config.js'
+import { config, assertSecureConfig } from './config.js'
 import { getDb } from './db/index.js'
 import { emailRoutes } from './api/emails.js'
 import { smtpConfigRoutes } from './api/smtp-configs.js'
@@ -46,11 +46,21 @@ function mime(file: string) {
 }
 
 async function main() {
+  assertSecureConfig()
+
   const app = Fastify({
     logger: { level: config.logLevel },
     bodyLimit: 5 * 1024 * 1024,
   })
   registerErrorHandler(app)
+
+  // Basic hardening headers. The SPA sets its own CSP separately so inline styles keep working.
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('X-Content-Type-Options', 'nosniff')
+    reply.header('X-Frame-Options', 'DENY')
+    reply.header('Referrer-Policy', 'no-referrer')
+    return payload
+  })
 
   await app.register(cors, { origin: true })
 
@@ -93,9 +103,6 @@ async function main() {
   app.log.info(`Amail running at http://${config.host}:${config.port}`)
   app.log.info(`Admin panel: http://localhost:${config.port}`)
   app.log.info(`API endpoint: http://localhost:${config.port}/emails`)
-
-  if (!config.adminToken) app.log.warn('ADMIN_TOKEN not set! Set it in .env')
-  if (!config.encryptionKey) app.log.warn('ENCRYPTION_KEY not set! SMTP passwords will not be encrypted.')
 }
 
 main().catch((err) => {

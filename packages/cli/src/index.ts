@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createInterface, type Interface } from 'node:readline';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -24,8 +24,11 @@ function loadConfig(): Config {
 }
 
 function saveConfig(config: Config): void {
-  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true });
-  writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+  if (!existsSync(CONFIG_DIR)) mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  // The config holds a long-lived secret; keep it readable only by the current user.
+  chmodSync(CONFIG_DIR, 0o700);
+  writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), { mode: 0o600 });
+  chmodSync(CONFIG_FILE, 0o600);
 }
 
 // ── Readline helpers ──────────────────────────────────────────────
@@ -124,8 +127,8 @@ async function sendFlow(rl: Interface, config: Config): Promise<void> {
     console.log('  可用发件通道 (回车自动选择):');
     console.log('    0. 自动');
     providers.forEach((p: any, i: number) => {
-      const label = p.name || p.from_address || p.host;
-      console.log(`    ${i + 1}. ${label} (${p.host}${p.from_address ? ', ' + p.from_address : ''})`);
+      const label = p.name || p.from_address || p.id;
+      console.log(`    ${i + 1}. ${label}${p.from_address ? ` (${p.from_address})` : ''}`);
     });
     const providerChoice = await ask(rl, '  选择编号 (默认 0): ', '0');
     const idx = parseInt(providerChoice, 10);

@@ -73,11 +73,11 @@ function batchValidationMode(header: unknown): 'strict' | 'permissive' {
   return String(header || 'strict').toLowerCase() === 'permissive' ? 'permissive' : 'strict'
 }
 
-async function cancelEmail(id: string) {
+async function cancelEmail(id: string, apiKeyId: string) {
   const db = getDb()
   const email = db.select({ id: emailLogs.id, status: emailLogs.status })
     .from(emailLogs)
-    .where(eq(emailLogs.id, id))
+    .where(and(eq(emailLogs.id, id), eq(emailLogs.apiKeyId, apiKeyId)))
     .get()
 
   if (!email) return { ok: false as const, code: 404, body: { statusCode: 404, name: 'not_found', message: 'Email not found' } }
@@ -94,7 +94,10 @@ async function cancelEmail(id: string) {
     }
   }
 
-  db.update(emailLogs).set({ status: 'cancelled' }).where(eq(emailLogs.id, id)).run()
+  db.update(emailLogs)
+    .set({ status: 'cancelled' })
+    .where(and(eq(emailLogs.id, id), eq(emailLogs.apiKeyId, apiKeyId)))
+    .run()
   return { ok: true as const, body: { object: 'email', id, deleted: true } }
 }
 
@@ -149,11 +152,12 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
 
     try {
       const configs = await listSmtpConfigs()
-      return reply.send({
+      // Never expose SMTP hostnames to tenants: it leaks infrastructure and is
+      // not needed to select a provider. Use the admin API for full details.
+      return reply.header('Cache-Control', 'no-store').send({
         data: configs.map((c) => ({
           id: c.id,
           name: c.name,
-          host: c.host,
           from_address: c.from_address,
           from_name: c.from_name,
         })),
@@ -163,7 +167,7 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(500).send({
         statusCode: 500,
         name: 'application_error',
-        message: err.message || 'Internal server error',
+        message: 'Internal server error',
       })
     }
   })
@@ -197,7 +201,7 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
     if (after) {
       const cursor = db.select({ created_at: emailLogs.createdAt })
         .from(emailLogs)
-        .where(eq(emailLogs.id, after))
+        .where(and(eq(emailLogs.id, after), eq(emailLogs.apiKeyId, apiKey.id)))
         .get()
       if (!cursor) return reply.send({ object: 'list', data: [], has_more: false })
 
@@ -210,7 +214,7 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
     } else if (before) {
       const cursor = db.select({ created_at: emailLogs.createdAt })
         .from(emailLogs)
-        .where(eq(emailLogs.id, before))
+        .where(and(eq(emailLogs.id, before), eq(emailLogs.apiKeyId, apiKey.id)))
         .get()
       if (!cursor) return reply.send({ object: 'list', data: [], has_more: false })
 
@@ -255,7 +259,7 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
       payload: emailLogs.payload,
     })
       .from(emailLogs)
-      .where(eq(emailLogs.id, request.params.id))
+      .where(and(eq(emailLogs.id, request.params.id), eq(emailLogs.apiKeyId, apiKey.id)))
       .get()
 
     if (!email) {
@@ -275,7 +279,7 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
 
     const scheduledAt = request.body?.scheduled_at
     if (!scheduledAt) throw validationError('scheduled_at is required')
-    const result = await updateScheduledEmail(request.params.id, scheduledAt)
+    const result = await updateScheduledEmail(request.params.id, scheduledAt, apiKey.id)
     return reply.send(result)
   })
 
@@ -283,7 +287,7 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
     const apiKey = await authenticateApi(request, reply)
     if (!apiKey) return
 
-    const result = await cancelEmail(request.params.id)
+    const result = await cancelEmail(request.params.id, apiKey.id)
     if (!result.ok) return reply.code(result.code).send(result.body)
     return reply.send(result.body)
   })
@@ -292,7 +296,7 @@ export async function emailRoutes(app: FastifyInstance): Promise<void> {
     const apiKey = await authenticateApi(request, reply)
     if (!apiKey) return
 
-    const result = await cancelEmail(request.params.id)
+    const result = await cancelEmail(request.params.id, apiKey.id)
     if (!result.ok) return reply.code(result.code).send(result.body)
     return reply.send(result.body)
   })

@@ -50,3 +50,11 @@ test('disables file and URL content access on every transporter', () => {
   assert.equal(options.disableFileAccess, true)
   assert.equal(options.disableUrlAccess, true)
 })
+
+test('requires STARTTLS when the channel is not using implicit TLS', () => {
+  const starttls = buildTransporterOptions(makeConfig({ secure: 0 }))
+  assert.equal(starttls.requireTLS, true)
+
+  const implicitTls = buildTransporterOptions(makeConfig({ secure: 1 }))
+  assert.equal(implicitTls.requireTLS, false)
+})

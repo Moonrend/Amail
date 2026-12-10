@@ -122,7 +122,7 @@ await amail.emails.send({
 
 ```ts
 const { data } = await amail.emails.providers()
-// data.data: [{ id, name, host, from_address, from_name }]
+// data.data: [{ id, name, from_address, from_name }]
 ```
 
 ## 从 Resend 迁移

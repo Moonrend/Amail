@@ -7,8 +7,8 @@ const TAG_LENGTH = 16
 
 function getKey(): Buffer {
   const key = config.encryptionKey
-  if (!key || key.length < 64) {
-    throw new Error('ENCRYPTION_KEY must be a 32-byte hex string (64 chars)')
+  if (!/^[0-9a-f]{64}$/i.test(key)) {
+    throw new Error('ENCRYPTION_KEY must be exactly 64 hex characters (32 bytes)')
   }
   return Buffer.from(key, 'hex')
 }

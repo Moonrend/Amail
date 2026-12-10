@@ -12,9 +12,10 @@ services:
     environment:
       - PORT=3000
       - HOST=0.0.0.0
-      - ADMIN_TOKEN=${ADMIN_TOKEN:-change-me-to-a-secure-random-string}
+      # Required — no defaults: a public default token/key means instant takeover.
+      - ADMIN_TOKEN=${ADMIN_TOKEN:?ADMIN_TOKEN is required}
       - DB_PATH=/data/amail.db
-      - ENCRYPTION_KEY=${ENCRYPTION_KEY:-8c7cdf448f207ed5f52ff43e0e91bf44c9181e4e1f21e77008e82a1b066c2ad4}
+      - ENCRYPTION_KEY=${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       - LOG_LEVEL=${LOG_LEVEL:-info}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]

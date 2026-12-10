@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { eq, sql, and } from 'drizzle-orm'
+import { eq, sql, and, isNull } from 'drizzle-orm'
 import { getDb } from '../db/index.js'
 import { emailLogs, analyticsDaily, type EmailLog } from '../db/schema.js'
 import { now } from '../db/timestamp.js'
@@ -29,6 +29,11 @@ export interface SendEmailInput {
 export interface SendEmailResult {
   id: string
   status: string
+}
+
+/** Scope a lookup to the owning API key. Admin-created emails have no owner. */
+function ownerCondition(apiKeyId: string | null) {
+  return apiKeyId ? eq(emailLogs.apiKeyId, apiKeyId) : isNull(emailLogs.apiKeyId)
 }
 
 function recordAnalytics(db: ReturnType<typeof getDb>, apiKeyId: string | null, delivered: boolean): void {
@@ -119,7 +124,7 @@ export async function processSendEmail(
   if (idempotencyKey) {
     const existing = db.select({ id: emailLogs.id, status: emailLogs.status })
       .from(emailLogs)
-      .where(eq(emailLogs.idempotencyKey, idempotencyKey))
+      .where(and(eq(emailLogs.idempotencyKey, idempotencyKey), ownerCondition(apiKeyId)))
       .get()
     if (existing) return existing
   }
@@ -204,11 +209,18 @@ export async function processBatchEmails(
 
   if (opts.idempotencyKey) {
     const db = getDb()
+    const prefix = `${opts.idempotencyKey}#`
+    // Escape LIKE wildcards so a key containing % or _ cannot match other keys.
+    const likePrefix = `${prefix.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`
     const existing = db.select({ id: emailLogs.id, idempotencyKey: emailLogs.idempotencyKey })
       .from(emailLogs)
+      .where(and(
+        ownerCondition(apiKeyId),
+        sql`${emailLogs.idempotencyKey} LIKE ${likePrefix} ESCAPE '\\'`,
+      ))
       .all()
-      .filter((r) => r.idempotencyKey?.startsWith(`${opts.idempotencyKey}#`))
-      .sort((a, b) => Number(a.idempotencyKey!.split('#')[1]) - Number(b.idempotencyKey!.split('#')[1]))
+      .filter((r) => r.idempotencyKey?.startsWith(prefix))
+      .sort((a, b) => Number(a.idempotencyKey!.split('#').pop()) - Number(b.idempotencyKey!.split('#').pop()))
     if (existing.length) return { data: existing.map((r) => ({ id: r.id })) }
   }
 
@@ -254,9 +266,17 @@ export async function processBatchEmails(
   return { data }
 }
 
-export async function updateScheduledEmail(id: string, scheduledAtRaw: string): Promise<{ object: string; id: string }> {
+export async function updateScheduledEmail(
+  id: string,
+  scheduledAtRaw: string,
+  apiKeyId: string | null = null,
+): Promise<{ object: string; id: string }> {
   const db = getDb()
-  const row = db.select().from(emailLogs).where(eq(emailLogs.id, id)).get()
+  // null = admin scope (all emails); a key can only touch its own emails.
+  const rowWhere = apiKeyId
+    ? and(eq(emailLogs.id, id), eq(emailLogs.apiKeyId, apiKeyId))
+    : eq(emailLogs.id, id)
+  const row = db.select().from(emailLogs).where(rowWhere).get()
   if (!row) throw notFound('Email not found')
   if (row.status !== 'scheduled') throw validationError('Can only update scheduled emails')
 
@@ -268,13 +288,13 @@ export async function updateScheduledEmail(id: string, scheduledAtRaw: string): 
   }
 
   if (!isFuture(when)) {
-    db.update(emailLogs).set({ scheduledAt: when.toISOString(), status: 'queued' }).where(eq(emailLogs.id, id)).run()
-    const fresh = db.select().from(emailLogs).where(eq(emailLogs.id, id)).get()!
+    db.update(emailLogs).set({ scheduledAt: when.toISOString(), status: 'queued' }).where(rowWhere).run()
+    const fresh = db.select().from(emailLogs).where(rowWhere).get()!
     await deliverQueuedEmail(fresh)
     return { object: 'email', id }
   }
 
-  db.update(emailLogs).set({ scheduledAt: when.toISOString() }).where(eq(emailLogs.id, id)).run()
+  db.update(emailLogs).set({ scheduledAt: when.toISOString() }).where(rowWhere).run()
   return { object: 'email', id }
 }
 

@@ -155,7 +155,6 @@ GET /emails/providers
     {
       "id": "smtp_xxx",
       "name": "通知邮箱",
-      "host": "smtp.example.com",
       "from_address": "noreply@example.com",
       "from_name": "通知中心"
     }
